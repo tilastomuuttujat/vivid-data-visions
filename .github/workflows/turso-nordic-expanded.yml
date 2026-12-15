@@ -1,0 +1,42 @@
+name: Import expanded Nordic research series into Turso
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/migration/nordic_expanded_manifest.json
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Write verified source variants to Turso"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: turso-indicator-transfer
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Retrieve public sources without publishing source data
+        run: |
+          python -m pip install lxml==5.4.0
+          mkdir -p "$RUNNER_TEMP/nordic-expanded"
+          python scripts/migration/nordic_expanded_fetch.py scripts/migration/nordic_expanded_manifest.json "$RUNNER_TEMP/nordic-expanded"
+          python scripts/migration/nordic_expanded_prepare.py "$RUNNER_TEMP/nordic-expanded"
+      - name: Verify workbook coordinates, digests and insert-only behavior
+        run: |
+          python scripts/migration/test_nordic_expanded.py scripts/migration/nordic_expanded_manifest.json "$RUNNER_TEMP/nordic-expanded/series.json"
+      - name: Write draft series and verify in Turso
+        if: github.event_name == 'push' || inputs.apply == true
+        env:
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: python scripts/migration/nordic_expanded_import.py scripts/migration/nordic_expanded_manifest.json "$RUNNER_TEMP/nordic-expanded/series.json" --apply
